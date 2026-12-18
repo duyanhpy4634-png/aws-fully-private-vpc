@@ -5,7 +5,7 @@ Giá tham chiếu ngày 14/12/2026, tháng tính 730 giờ. Nguồn:
 - https://aws.amazon.com/privatelink/pricing/
 - https://docs.aws.amazon.com/vpc/latest/privatelink/vpce-gateway.html
 
-Đã đối chiếu đơn giá với các trang giá và tài liệu chính thức của AWS ngày 14/12/2026 (ảnh: evidence/week-2/w2_13_pricing_check.png).
+Đã đối chiếu đơn giá với các trang giá và tài liệu chính thức của AWS ngày 16/12/2026 (ảnh: evidence/week-2/w2_13_pricing_check.png).
 
 ## Đơn giá
 | Thành phần | Phí theo giờ | Phí theo GB |
