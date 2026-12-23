@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Fully Private VPC (phan 1+2): VPC 2 private subnet, khong IGW/NAT,
   Gateway Endpoint S3 + DynamoDB, S3 bucket, bang DynamoDB, security group.
-  Tuy chon: 4 Interface Endpoint (SSM, logs) va 1 EC2 private qua Session Manager.
+  Tuy chon: 4 Interface Endpoint (SSM, logs), 1 EC2 private qua Session Manager,
+  VPC Flow Logs vao CloudWatch Logs kem metric filter va alarm.
 
 Parameters:
   Prefix:
@@ -42,6 +43,11 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: Tao EC2 private (can Interface Endpoint de vao qua Session Manager)
+  CreateFlowLogs:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Bat VPC Flow Logs vao CloudWatch Logs (dung LabRole)
   InstanceType:
     Type: String
     Default: t3.micro
@@ -53,6 +59,7 @@ Parameters:
 Conditions:
   UseInterfaceEndpoints: { "Fn::Equals": [{ Ref: CreateInterfaceEndpoints }, "true"] }
   UseEc2: { "Fn::Equals": [{ Ref: CreateEc2 }, "true"] }
+  UseFlowLogs: { "Fn::Equals": [{ Ref: CreateFlowLogs }, "true"] }
 
 Resources:
   Vpc:
@@ -271,6 +278,58 @@ Resources:
         - { Key: Project, Value: { Ref: Project } }
         - { Key: Owner, Value: { Ref: Owner } }
 
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseFlowLogs
+    Properties:
+      LogGroupName: { "Fn::Sub": "/${Prefix}/vpc-flow-logs" }
+      RetentionInDays: 7
+      Tags:
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  VpcFlowLog:
+    Type: AWS::EC2::FlowLog
+    Condition: UseFlowLogs
+    Properties:
+      ResourceId: { Ref: Vpc }
+      ResourceType: VPC
+      TrafficType: ALL
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: { Ref: FlowLogGroup }
+      DeliverLogsPermissionArn: { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/LabRole" }
+      MaxAggregationInterval: 60
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-flow-log" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  RejectedTrafficMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: UseFlowLogs
+    Properties:
+      LogGroupName: { Ref: FlowLogGroup }
+      FilterPattern: "[version, account, eni, source, destination, srcport, destport, protocol, packets, bytes, windowstart, windowend, action=REJECT, flowlogstatus]"
+      MetricTransformations:
+        - MetricName: RejectedPackets
+          MetricNamespace: { "Fn::Sub": "${Prefix}/Network" }
+          MetricValue: "1"
+
+  RejectedTrafficAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: UseFlowLogs
+    Properties:
+      AlarmName: { "Fn::Sub": "${Prefix}-rejected-traffic" }
+      AlarmDescription: Canh bao khi co nhieu goi tin bi REJECT trong VPC
+      Namespace: { "Fn::Sub": "${Prefix}/Network" }
+      MetricName: RejectedPackets
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
 Outputs:
   VpcId:
     Value: { Ref: Vpc }
@@ -285,3 +344,6 @@ Outputs:
   InstanceIdOut:
     Condition: UseEc2
     Value: { Ref: PrivateInstance }
+  FlowLogGroupOut:
+    Condition: UseFlowLogs
+    Value: { Ref: FlowLogGroup }
