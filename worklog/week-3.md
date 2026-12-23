@@ -1,7 +1,7 @@
 # Worklog tuần 3 - Fully Private VPC
 
 - **Sinh viên:** 23110177 (làm một mình)
-- **Tổng thời gian:** [X] giờ
+- **Tổng thời gian:** 7 giờ
 
 | Ngày | Công việc | Giờ |
 |---|---|---|
