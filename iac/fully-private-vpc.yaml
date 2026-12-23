@@ -1,0 +1,192 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Fully Private VPC (phan 1): VPC 2 private subnet, khong IGW/NAT,
+  Gateway Endpoint S3 + DynamoDB, S3 bucket, bang DynamoDB, security group.
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: fpcfn
+    Description: Tien to dat ten tai nguyen (khac voi tai nguyen dung tay)
+  Project:
+    Type: String
+    Default: FullyPrivateVPC
+  Owner:
+    Type: String
+    Default: "23110177"
+  VpcCidr:
+    Type: String
+    Default: 10.0.0.0/16
+  Subnet1Cidr:
+    Type: String
+    Default: 10.0.128.0/20
+  Subnet2Cidr:
+    Type: String
+    Default: 10.0.144.0/20
+  BucketName:
+    Type: String
+    Default: fpcfn-23110177-lab
+    Description: Ten bucket phai duy nhat toan cau
+  TableName:
+    Type: String
+    Default: fpcfn-items
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: { Ref: VpcCidr }
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-vpc" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: { Ref: Vpc }
+      CidrBlock: { Ref: Subnet1Cidr }
+      AvailabilityZone: { "Fn::Select": [0, { "Fn::GetAZs": "" }] }
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-private1" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: { Ref: Vpc }
+      CidrBlock: { Ref: Subnet2Cidr }
+      AvailabilityZone: { "Fn::Select": [1, { "Fn::GetAZs": "" }] }
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-private2" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  RouteTable1:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: { Ref: Vpc }
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-rtb-private1" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  RouteTable2:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: { Ref: Vpc }
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-rtb-private2" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  RouteTableAssociation1:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: { Ref: PrivateSubnet1 }
+      RouteTableId: { Ref: RouteTable1 }
+
+  RouteTableAssociation2:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: { Ref: PrivateSubnet2 }
+      RouteTableId: { Ref: RouteTable2 }
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Gateway
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.s3" }
+      RouteTableIds:
+        - { Ref: RouteTable1 }
+        - { Ref: RouteTable2 }
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowOnlyLabBucket
+            Effect: Allow
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - { "Fn::Sub": "arn:aws:s3:::${BucketName}" }
+              - { "Fn::Sub": "arn:aws:s3:::${BucketName}/*" }
+
+  DynamoDBGatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Gateway
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.dynamodb" }
+      RouteTableIds:
+        - { Ref: RouteTable1 }
+        - { Ref: RouteTable2 }
+
+  LabBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: { Ref: BucketName }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  ItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: { Ref: TableName }
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      Tags:
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS from VPC to interface endpoints
+      VpcId: { Ref: Vpc }
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: { Ref: VpcCidr } }
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-endpoint-sg" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: EC2 in private subnet, no inbound
+      VpcId: { Ref: Vpc }
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-ec2-sg" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+Outputs:
+  VpcId:
+    Value: { Ref: Vpc }
+  PrivateSubnet1Id:
+    Value: { Ref: PrivateSubnet1 }
+  PrivateSubnet2Id:
+    Value: { Ref: PrivateSubnet2 }
+  BucketNameOut:
+    Value: { Ref: LabBucket }
+  TableNameOut:
+    Value: { Ref: ItemsTable }
