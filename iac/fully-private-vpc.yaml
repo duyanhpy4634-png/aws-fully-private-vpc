@@ -149,6 +149,14 @@ Resources:
       RouteTableIds:
         - { Ref: RouteTable1 }
         - { Ref: RouteTable2 }
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowOnlyItemsTable
+            Effect: Allow
+            Principal: "*"
+            Action: "dynamodb:*"
+            Resource: { "Fn::Sub": "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}" }
 
   LabBucket:
     Type: AWS::S3::Bucket
