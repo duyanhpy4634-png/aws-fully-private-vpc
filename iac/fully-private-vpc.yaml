@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Fully Private VPC (phan 1): VPC 2 private subnet, khong IGW/NAT,
+  Fully Private VPC (phan 1+2): VPC 2 private subnet, khong IGW/NAT,
   Gateway Endpoint S3 + DynamoDB, S3 bucket, bang DynamoDB, security group.
+  Tuy chon: 4 Interface Endpoint (SSM, logs) va 1 EC2 private qua Session Manager.
 
 Parameters:
   Prefix:
@@ -30,6 +31,28 @@ Parameters:
   TableName:
     Type: String
     Default: fpcfn-items
+
+  CreateInterfaceEndpoints:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Interface Endpoint tinh tien theo gio, chi bat khi test, xoa stack sau buoi lam
+  CreateEc2:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Tao EC2 private (can Interface Endpoint de vao qua Session Manager)
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: AMI Amazon Linux 2023 x86_64 (co the thay bang ami-xxxx neu khong doc duoc SSM parameter)
+
+Conditions:
+  UseInterfaceEndpoints: { "Fn::Equals": [{ Ref: CreateInterfaceEndpoints }, "true"] }
+  UseEc2: { "Fn::Equals": [{ Ref: CreateEc2 }, "true"] }
 
 Resources:
   Vpc:
@@ -179,6 +202,67 @@ Resources:
         - { Key: Project, Value: { Ref: Project } }
         - { Key: Owner, Value: { Ref: Owner } }
 
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseInterfaceEndpoints
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Interface
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.ssm" }
+      SubnetIds: [{ Ref: PrivateSubnet1 }, { Ref: PrivateSubnet2 }]
+      SecurityGroupIds: [{ Ref: EndpointSecurityGroup }]
+      PrivateDnsEnabled: true
+
+  SsmMessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseInterfaceEndpoints
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Interface
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.ssmmessages" }
+      SubnetIds: [{ Ref: PrivateSubnet1 }, { Ref: PrivateSubnet2 }]
+      SecurityGroupIds: [{ Ref: EndpointSecurityGroup }]
+      PrivateDnsEnabled: true
+
+  Ec2MessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseInterfaceEndpoints
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Interface
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.ec2messages" }
+      SubnetIds: [{ Ref: PrivateSubnet1 }, { Ref: PrivateSubnet2 }]
+      SecurityGroupIds: [{ Ref: EndpointSecurityGroup }]
+      PrivateDnsEnabled: true
+
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseInterfaceEndpoints
+    Properties:
+      VpcId: { Ref: Vpc }
+      VpcEndpointType: Interface
+      ServiceName: { "Fn::Sub": "com.amazonaws.${AWS::Region}.logs" }
+      SubnetIds: [{ Ref: PrivateSubnet1 }, { Ref: PrivateSubnet2 }]
+      SecurityGroupIds: [{ Ref: EndpointSecurityGroup }]
+      PrivateDnsEnabled: true
+
+  PrivateInstance:
+    Type: AWS::EC2::Instance
+    Condition: UseEc2
+    Properties:
+      ImageId: { Ref: LatestAmiId }
+      InstanceType: { Ref: InstanceType }
+      IamInstanceProfile: LabInstanceProfile
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: { Ref: PrivateSubnet1 }
+          GroupSet: [{ Ref: InstanceSecurityGroup }]
+          AssociatePublicIpAddress: false
+      Tags:
+        - { Key: Name, Value: { "Fn::Sub": "${Prefix}-ec2-1a" } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Owner, Value: { Ref: Owner } }
+
 Outputs:
   VpcId:
     Value: { Ref: Vpc }
@@ -190,3 +274,6 @@ Outputs:
     Value: { Ref: LabBucket }
   TableNameOut:
     Value: { Ref: ItemsTable }
+  InstanceIdOut:
+    Condition: UseEc2
+    Value: { Ref: PrivateInstance }
