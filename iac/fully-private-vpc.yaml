@@ -3,7 +3,7 @@ Description: >-
   Fully Private VPC (phan 1+2): VPC 2 private subnet, khong IGW/NAT,
   Gateway Endpoint S3 + DynamoDB, S3 bucket, bang DynamoDB, security group.
   Tuy chon: 4 Interface Endpoint (SSM, logs), 1 EC2 private qua Session Manager,
-  VPC Flow Logs vao CloudWatch Logs kem metric filter va alarm.
+  VPC Flow Logs vao S3 (prefix flow-logs/) va CloudWatch alarm cho NetworkOut cua EC2.
 
 Parameters:
   Prefix:
@@ -47,7 +47,7 @@ Parameters:
     Type: String
     Default: "true"
     AllowedValues: ["true", "false"]
-    Description: Bat VPC Flow Logs vao CloudWatch Logs (dung LabRole)
+    Description: Bat VPC Flow Logs, ghi vao S3 bucket cua stack
   InstanceType:
     Type: String
     Default: t3.micro
@@ -278,55 +278,66 @@ Resources:
         - { Key: Project, Value: { Ref: Project } }
         - { Key: Owner, Value: { Ref: Owner } }
 
-  FlowLogGroup:
-    Type: AWS::Logs::LogGroup
+  FlowLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
     Condition: UseFlowLogs
     Properties:
-      LogGroupName: { "Fn::Sub": "/${Prefix}/vpc-flow-logs" }
-      RetentionInDays: 7
-      Tags:
-        - { Key: Project, Value: { Ref: Project } }
-        - { Key: Owner, Value: { Ref: Owner } }
+      Bucket: { Ref: LabBucket }
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AWSLogDeliveryWrite
+            Effect: Allow
+            Principal: { Service: delivery.logs.amazonaws.com }
+            Action: "s3:PutObject"
+            Resource: { "Fn::Sub": "arn:aws:s3:::${BucketName}/flow-logs/AWSLogs/${AWS::AccountId}/*" }
+            Condition:
+              StringEquals:
+                "s3:x-amz-acl": bucket-owner-full-control
+                "aws:SourceAccount": { Ref: "AWS::AccountId" }
+              ArnLike:
+                "aws:SourceArn": { "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*" }
+          - Sid: AWSLogDeliveryAclCheck
+            Effect: Allow
+            Principal: { Service: delivery.logs.amazonaws.com }
+            Action: ["s3:GetBucketAcl", "s3:ListBucket"]
+            Resource: { "Fn::Sub": "arn:aws:s3:::${BucketName}" }
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": { Ref: "AWS::AccountId" }
+              ArnLike:
+                "aws:SourceArn": { "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*" }
 
   VpcFlowLog:
     Type: AWS::EC2::FlowLog
     Condition: UseFlowLogs
+    DependsOn: [LabBucket, FlowLogBucketPolicy]
     Properties:
       ResourceId: { Ref: Vpc }
       ResourceType: VPC
       TrafficType: ALL
-      LogDestinationType: cloud-watch-logs
-      LogGroupName: { Ref: FlowLogGroup }
-      DeliverLogsPermissionArn: { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/LabRole" }
+      LogDestinationType: s3
+      LogDestination: { "Fn::Sub": "arn:aws:s3:::${BucketName}/flow-logs/" }
       MaxAggregationInterval: 60
       Tags:
         - { Key: Name, Value: { "Fn::Sub": "${Prefix}-flow-log" } }
         - { Key: Project, Value: { Ref: Project } }
         - { Key: Owner, Value: { Ref: Owner } }
 
-  RejectedTrafficMetricFilter:
-    Type: AWS::Logs::MetricFilter
-    Condition: UseFlowLogs
-    Properties:
-      LogGroupName: { Ref: FlowLogGroup }
-      FilterPattern: "[version, account, eni, source, destination, srcport, destport, protocol, packets, bytes, windowstart, windowend, action=REJECT, flowlogstatus]"
-      MetricTransformations:
-        - MetricName: RejectedPackets
-          MetricNamespace: { "Fn::Sub": "${Prefix}/Network" }
-          MetricValue: "1"
-
-  RejectedTrafficAlarm:
+  Ec2NetworkOutAlarm:
     Type: AWS::CloudWatch::Alarm
-    Condition: UseFlowLogs
+    Condition: UseEc2
     Properties:
-      AlarmName: { "Fn::Sub": "${Prefix}-rejected-traffic" }
-      AlarmDescription: Canh bao khi co nhieu goi tin bi REJECT trong VPC
-      Namespace: { "Fn::Sub": "${Prefix}/Network" }
-      MetricName: RejectedPackets
+      AlarmName: { "Fn::Sub": "${Prefix}-ec2-networkout" }
+      AlarmDescription: Canh bao khi EC2 gui nhieu du lieu ra ngoai (>= 50 MB trong 5 phut)
+      Namespace: AWS/EC2
+      MetricName: NetworkOut
+      Dimensions:
+        - { Name: InstanceId, Value: { Ref: PrivateInstance } }
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
-      Threshold: 10
+      Threshold: 52428800
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
 
@@ -344,6 +355,6 @@ Outputs:
   InstanceIdOut:
     Condition: UseEc2
     Value: { Ref: PrivateInstance }
-  FlowLogGroupOut:
+  FlowLogsLocation:
     Condition: UseFlowLogs
-    Value: { Ref: FlowLogGroup }
+    Value: { "Fn::Sub": "s3://${BucketName}/flow-logs/" }
